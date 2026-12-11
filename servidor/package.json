@@ -1,0 +1,12 @@
+{
+  "name": "gestao-estoque-servidor",
+  "version": "1.0.0",
+  "description": "Servidor central do inventário compartilhado - Gestão de Estoque Varejo Fácil",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/servidor.mjs",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.mjs"
+  }
+}

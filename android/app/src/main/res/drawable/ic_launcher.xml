@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ícone: círculo azul (#016DD9), caixa branca com faixa amarela (#FAC207). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#016DD9" android:pathData="M54,4a50,50 0,1 1,0 100a50,50 0,1 1,0 -100z" />
+    <path android:fillColor="#FEFEFE" android:pathData="M30,40l24,-12l24,12l0,30l-24,12l-24,-12z" />
+    <path android:fillColor="#FAC207" android:pathData="M30,40l24,12l24,-12l0,7l-24,12l-24,-12z" />
+    <path android:fillColor="#016DD9" android:pathData="M52,56l4,0l0,24l-4,0z" />
+</vector>
