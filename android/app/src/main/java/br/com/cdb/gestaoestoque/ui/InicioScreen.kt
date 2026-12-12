@@ -45,6 +45,7 @@ fun InicioScreen(
     onAjuste: () -> Unit,
     onRequisicao: () -> Unit,
     onInventario: () -> Unit,
+    onRecebimento: () -> Unit,
     onConfiguracoes: () -> Unit,
     onSair: () -> Unit,
 ) {
@@ -88,6 +89,12 @@ fun InicioScreen(
                 if (naoEnviados > 0) "$naoEnviados contagem(ns) aguardando envio ao servidor." else "Contagem com vários celulares ao mesmo tempo, painel do administrador e arquivo do coletor.",
                 Amarelo,
                 onInventario,
+            )
+            CartaoModulo(
+                "Recebimento de Mercadorias",
+                "Conferência das notas fiscais de entrada: leitor de código de barras, divergências e relatório em PDF.",
+                Azul,
+                onRecebimento,
             )
         }
     }

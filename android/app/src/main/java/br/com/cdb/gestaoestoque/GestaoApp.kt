@@ -10,6 +10,9 @@ import br.com.cdb.gestaoestoque.data.VarejoApi
 import br.com.cdb.gestaoestoque.inventario.Coletor
 import br.com.cdb.gestaoestoque.inventario.FilaLocal
 import br.com.cdb.gestaoestoque.inventario.ServidorApi
+import br.com.cdb.gestaoestoque.recebimento.NotaRepository
+import br.com.cdb.gestaoestoque.recebimento.RecebimentoLocal
+import br.com.cdb.gestaoestoque.recebimento.RecebimentoRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 
@@ -21,6 +24,8 @@ class GestaoApp : Application() {
         super.onCreate()
         // A fila do inventário começa a sincronizar assim que o app abre (inclusive após um travamento).
         dependencias.coletor.iniciar()
+        // Recebimento: quantidades confirmadas sem rede são enviadas assim que a conexão volta.
+        dependencias.recebimento.iniciar()
     }
 }
 
@@ -36,4 +41,7 @@ class Dependencias(app: Application) {
     val servidor = ServidorApi(sessao, api)
     val fila = FilaLocal(app)
     val coletor = Coletor(fila, servidor, produtos, escopo)
+    val notas = NotaRepository(api)
+    val recebimentoLocal = RecebimentoLocal(app)
+    val recebimento = RecebimentoRepository(servidor, notas, recebimentoLocal, escopo)
 }

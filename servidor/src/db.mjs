@@ -137,6 +137,144 @@ const MIGRACOES = [
     detalhes TEXT
   );
   `,
+  // v2 — Recebimento e conferência de notas fiscais de entrada (módulo 4).
+  // A conferência é SEPARADA do lançamento fiscal: nada aqui movimenta estoque no Varejo Fácil.
+  `
+  -- Uma linha por nota fiscal (id da nota no Varejo Fácil). Reabrir reaproveita a mesma linha.
+  CREATE TABLE conferencias (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nota_id INTEGER NOT NULL UNIQUE,
+    numero_nota TEXT NOT NULL,
+    serie TEXT,
+    chave TEXT,
+    fornecedor_id INTEGER,
+    fornecedor_nome TEXT,
+    fornecedor_cnpj TEXT,
+    data_emissao TEXT,
+    data_entrada TEXT,
+    situacao_vf TEXT,
+    valor_total REAL,
+    loja_id INTEGER NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('ABERTA','FINALIZADA')),
+    versao INTEGER NOT NULL DEFAULT 1,
+    iniciada_em TEXT NOT NULL,
+    iniciada_por_id INTEGER NOT NULL,
+    iniciada_por_nome TEXT NOT NULL,
+    -- Trava: quem está conferindo agora (renovada a cada envio; expira sozinha).
+    trava_usuario_id INTEGER,
+    trava_usuario_nome TEXT,
+    trava_dispositivo_id TEXT,
+    trava_dispositivo_nome TEXT,
+    trava_ate TEXT,
+    finalizada_em TEXT,
+    finalizada_por_id INTEGER,
+    finalizada_por_nome TEXT,
+    reaberturas INTEGER NOT NULL DEFAULT 0,
+    atualizada_em TEXT NOT NULL
+  );
+  CREATE INDEX ix_conf_status ON conferencias(status, atualizada_em);
+
+  -- Itens da nota (vindos do Varejo Fácil e, opcionalmente, do XML) + total conferido.
+  -- sequencial >= 1000: item lido que NÃO está na nota (excedente).
+  CREATE TABLE conferencia_itens (
+    conferencia_id INTEGER NOT NULL REFERENCES conferencias(id),
+    sequencial INTEGER NOT NULL,
+    item_vf_id INTEGER,
+    produto_id INTEGER,
+    descricao TEXT,
+    descricao_xml TEXT,
+    codigo_interno TEXT,
+    ean TEXT,
+    eans_json TEXT,
+    ean_xml TEXT,
+    codigo_fornecedor TEXT,
+    unidade TEXT,
+    unidade_xml TEXT,
+    ncm TEXT,
+    qtd_embalagens REAL NOT NULL DEFAULT 0,
+    itens_por_embalagem REAL NOT NULL DEFAULT 1,
+    previsto REAL NOT NULL,
+    valor_unitario REAL,
+    cadastrado INTEGER NOT NULL DEFAULT 1,
+    fora_da_nota INTEGER NOT NULL DEFAULT 0,
+    chave_extra TEXT,
+    conferido REAL NOT NULL DEFAULT 0,
+    registros INTEGER NOT NULL DEFAULT 0,
+    ultima_em TEXT,
+    PRIMARY KEY (conferencia_id, sequencial)
+  );
+  CREATE UNIQUE INDEX ux_conf_item_extra ON conferencia_itens(conferencia_id, chave_extra) WHERE chave_extra IS NOT NULL;
+
+  -- Cada quantidade confirmada no celular. uuid UNIQUE: reenvio nunca soma duas vezes.
+  -- Nunca é apagada nem alterada. tipo SOMA (+/-) ou DEFINIR (corrige o total do item).
+  CREATE TABLE conferencia_eventos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    uuid TEXT NOT NULL UNIQUE,
+    conferencia_id INTEGER NOT NULL REFERENCES conferencias(id),
+    sequencial INTEGER NOT NULL,
+    tipo TEXT NOT NULL CHECK (tipo IN ('SOMA','DEFINIR')),
+    quantidade_informada REAL NOT NULL,
+    delta REAL NOT NULL,
+    total_apos REAL NOT NULL,
+    codigo_lido TEXT,
+    usuario_id INTEGER NOT NULL,
+    usuario_nome TEXT NOT NULL,
+    dispositivo_id TEXT NOT NULL,
+    dispositivo_nome TEXT,
+    lido_em TEXT,
+    recebido_em TEXT NOT NULL
+  );
+  CREATE INDEX ix_conf_eventos ON conferencia_eventos(conferencia_id, sequencial);
+
+  -- Eventos que chegaram com a conferência já finalizada: guardados, mas NÃO aplicados.
+  CREATE TABLE conferencia_eventos_recusados (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    uuid TEXT NOT NULL,
+    conferencia_id INTEGER,
+    motivo TEXT NOT NULL,
+    dados_json TEXT NOT NULL,
+    usuario_id INTEGER,
+    dispositivo_id TEXT,
+    recebido_em TEXT NOT NULL
+  );
+
+  -- Fotografia imutável de cada finalização (relatório e histórico).
+  CREATE TABLE conferencia_finalizacoes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    conferencia_id INTEGER NOT NULL REFERENCES conferencias(id),
+    numero INTEGER NOT NULL,
+    finalizada_em TEXT NOT NULL,
+    finalizada_por_id INTEGER NOT NULL,
+    finalizada_por_nome TEXT NOT NULL,
+    dispositivo_id TEXT,
+    observacao TEXT,
+    com_divergencia INTEGER NOT NULL,
+    resumo_json TEXT NOT NULL,
+    itens_json TEXT NOT NULL,
+    UNIQUE (conferencia_id, numero)
+  );
+  CREATE TRIGGER tg_finalizacao_imutavel_upd BEFORE UPDATE ON conferencia_finalizacoes
+    BEGIN SELECT RAISE(ABORT, 'finalização é imutável'); END;
+  CREATE TRIGGER tg_finalizacao_imutavel_del BEFORE DELETE ON conferencia_finalizacoes
+    BEGIN SELECT RAISE(ABORT, 'finalização é imutável'); END;
+  CREATE TRIGGER tg_evento_imutavel_upd BEFORE UPDATE ON conferencia_eventos
+    BEGIN SELECT RAISE(ABORT, 'evento é imutável'); END;
+  CREATE TRIGGER tg_evento_imutavel_del BEFORE DELETE ON conferencia_eventos
+    BEGIN SELECT RAISE(ABORT, 'evento é imutável'); END;
+
+  -- Log de alterações da conferência (início, trava, transferência, XML, finalização, reabertura).
+  CREATE TABLE conferencia_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    conferencia_id INTEGER NOT NULL,
+    quando TEXT NOT NULL,
+    usuario_id INTEGER,
+    usuario_nome TEXT,
+    dispositivo_id TEXT,
+    acao TEXT NOT NULL,
+    detalhes TEXT
+  );
+  CREATE INDEX ix_conf_log ON conferencia_log(conferencia_id, id);
+  `,
 ];
 
 export function abrirBanco(arquivo) {

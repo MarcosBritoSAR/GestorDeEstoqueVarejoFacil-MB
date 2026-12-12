@@ -27,7 +27,7 @@ export function agendarBackups(db, config, log = console) {
   const timer = setInterval(() => {
     try {
       // Só copia se houve movimento desde o último backup.
-      const n = db.prepare('SELECT (SELECT COUNT(*) FROM contagens) + (SELECT COUNT(*) FROM auditoria) n').get().n;
+      const n = db.prepare('SELECT (SELECT COUNT(*) FROM contagens) + (SELECT COUNT(*) FROM auditoria) + (SELECT COUNT(*) FROM conferencia_eventos) + (SELECT COUNT(*) FROM conferencia_log) n').get().n;
       if (n === ultimaContagem) return;
       ultimaContagem = n;
       const arq = fazerBackup(db, config);

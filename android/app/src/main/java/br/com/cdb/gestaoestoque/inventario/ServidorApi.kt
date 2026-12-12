@@ -67,7 +67,8 @@ class ServidorApi(private val sessao: SessaoStore, private val varejo: VarejoApi
 
     // ---------------------------------------------------------------- HTTP
 
-    private suspend fun <T> chamar(metodo: String, caminho: String, corpo: String?, tipo: KSerializer<T>): T = withContext(Dispatchers.IO) {
+    /** Chamada autenticada genérica (usada também pelo módulo de Recebimento). */
+    internal suspend fun <T> chamar(metodo: String, caminho: String, corpo: String?, tipo: KSerializer<T>): T = withContext(Dispatchers.IO) {
         var token = garantirSessao()
         val texto = try {
             executar(metodo, caminho, corpo, token)
@@ -101,7 +102,7 @@ class ServidorApi(private val sessao: SessaoStore, private val varejo: VarejoApi
             val texto = r.body?.string().orEmpty()
             if (r.isSuccessful) return texto
             val erro = runCatching { json.decodeFromString(ErroServidor.serializer(), texto) }.getOrNull()
-            throw ServidorException(erro?.erro ?: "O servidor respondeu HTTP ${r.code}.", r.code, erro?.codigo, erro?.celulares.orEmpty(), semConexao = r.code >= 500)
+            throw ServidorException(erro?.erro ?: "O servidor respondeu HTTP ${r.code}.", r.code, erro?.codigo, erro?.celulares.orEmpty(), semConexao = r.code >= 500, corpo = texto)
         }
     }
 

@@ -18,6 +18,11 @@ import br.com.cdb.gestaoestoque.ui.inventario.InventarioScreen
 import br.com.cdb.gestaoestoque.ui.inventario.PainelScreen
 import br.com.cdb.gestaoestoque.ui.inventario.ProdutoContadoScreen
 import br.com.cdb.gestaoestoque.ui.inventario.ProdutosInventarioScreen
+import br.com.cdb.gestaoestoque.ui.recebimento.ConferenciaScreen
+import br.com.cdb.gestaoestoque.ui.recebimento.NotaScreen
+import br.com.cdb.gestaoestoque.ui.recebimento.RecebimentoScreen
+import br.com.cdb.gestaoestoque.ui.recebimento.RelatorioScreen
+import br.com.cdb.gestaoestoque.ui.recebimento.ResumoScreen
 import br.com.cdb.gestaoestoque.ui.requisicao.RequisicaoScreen
 
 private const val CODIGO = "codigo_lido"
@@ -49,6 +54,7 @@ fun Navegacao(dep: Dependencias) {
                 onAjuste = { nav.navigate("ajuste") },
                 onRequisicao = { nav.navigate("requisicao") },
                 onInventario = { nav.navigate("inventario") },
+                onRecebimento = { nav.navigate("recebimento") },
                 onConfiguracoes = { nav.navigate("configuracoes") },
                 onSair = {
                     dep.sessao.sair()
@@ -104,6 +110,48 @@ fun Navegacao(dep: Dependencias) {
         }
         composable("arquivos/{id}", argId) { e ->
             ArquivoScreen(dep, e.arguments!!.getLong("id")) { nav.popBackStack() }
+        }
+
+        // ---------------- Recebimento de mercadorias (conferência de notas fiscais)
+        composable("recebimento") { e ->
+            val (codigo, consumir) = codigoLido(e)
+            RecebimentoScreen(
+                dep, codigo, consumir,
+                onCamera = { nav.navigate("scanner") },
+                onNota = { nav.navigate("nota/$it") },
+                onConferencia = { nav.navigate("conferencia/$it") },
+                onRelatorio = { nav.navigate("relatorio/$it") },
+                onVoltar = { nav.popBackStack() },
+                onEntrar = { nav.entrarDeNovo() },
+            )
+        }
+        composable("nota/{id}", argId) { e ->
+            NotaScreen(
+                dep, e.arguments!!.getLong("id"),
+                onConferencia = { nav.navigate("conferencia/$it") { popUpTo("recebimento") } },
+                onRelatorio = { nav.navigate("relatorio/$it") { popUpTo("recebimento") } },
+                onVoltar = { nav.popBackStack() },
+                onEntrar = { nav.entrarDeNovo() },
+            )
+        }
+        composable("conferencia/{id}", argId) { e ->
+            val id = e.arguments!!.getLong("id")
+            val (codigo, consumir) = codigoLido(e)
+            ConferenciaScreen(
+                dep, id, codigo, consumir,
+                onCamera = { nav.navigate("scanner") },
+                onResumo = { nav.navigate("resumo/$id") },
+                onRelatorio = { nav.navigate("relatorio/$id") { popUpTo("recebimento") } },
+                onVoltar = { nav.popBackStack() },
+            )
+        }
+        composable("resumo/{id}", argId) { e ->
+            val id = e.arguments!!.getLong("id")
+            ResumoScreen(dep, id, onFinalizada = { nav.navigate("relatorio/$id") { popUpTo("recebimento") } }, onVoltar = { nav.popBackStack() })
+        }
+        composable("relatorio/{id}", argId) { e ->
+            val id = e.arguments!!.getLong("id")
+            RelatorioScreen(dep, id, onContinuar = { nav.navigate("conferencia/$id") { popUpTo("recebimento") } }, onVoltar = { nav.popBackStack() })
         }
     }
 }

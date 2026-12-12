@@ -127,3 +127,62 @@ Celulares (app Android) ──https──> Varejo Fácil (produtos, saldos, ajus
 - Contagem pelo código da caixa: o operador informa quantas **embalagens** e o servidor converte em unidades.
 - Local do ajuste padrão: 1 GERAL, alterável em Configurações.
 - O APK release é assinado com a chave de depuração, para instalar direto nos celulares. Para publicar na Play Store seria preciso uma chave própria.
+
+## 10. Módulo 4: Recebimento e conferência de notas fiscais (versão 1.1.0, 12/12/2026)
+
+### 10.1 O que a API do Varejo Fácil oferece (testado na loja, só leituras GET)
+- `GET /v1/compra/notas-fiscais` (no Swagger): lista as notas de compra **já com os itens**. Filtros FIQL que funcionam:
+    - `numeroNota==*804826*` (contém), `chaveDaNfe==<44 dígitos>`, `documentoDaPessoa==<CNPJ>`, `fornecedorId==24`;
+    - `descricaoDaPessoa==*atacad*` (contém, sem diferenciar maiúsculas). **Curinga no meio não funciona** (`*ATACADAO*S.A*` volta 0): uma condição por palavra (`descricaoDaPessoa==*distribuidora*;descricaoDaPessoa==*medeiros*`) funciona;
+    - `dataEmissao=ge=2026-11-12`, `situacao==INCONSISTENTE`, `situacao=in=(...)`, `tipoDeOperacao==ENTRADA`;
+    - `sort=-dataEmissao` funciona; `sort=-id` dá 422. Cerca de 12 KB por nota: o app pede 20 por página.
+- `GET /v1/compra/notas-fiscais/{id}`: a mesma nota, com itens.
+- Cabeçalho: `numeroNota`, `serie`, `chaveDaNfe`, `descricaoDaPessoa` (fornecedor), `documentoDaPessoa` (CNPJ), `fornecedorId`, `dataEmissao`, `dataOperacao` (entrada), `situacao`, `valorDoDocumento`.
+- Itens: `sequencial`, `produtoId`, `produtoDescricao`, `unidadeDeMedida`, `quantidade` (embalagens), `quantidadeDeItensNaUnidade` (itens por embalagem), `valorDaEmbalagem`, `ncm`. **Não há EAN no item**: o app busca os códigos dos produtos em lote com `GET /v1/produto/codigos-auxiliares?q=produtoId=in=(...)`. Código interno = código do produto (ID), como a loja já usa.
+- **Itens não cadastrados** (nota INCONSISTENTE): vêm **sem `produtoId`, sem descrição, sem EAN e sem unidade** (só sequencial, quantidade, valor e NCM). Ex.: nota 69189526 (JANIO…) tem 8 de 17 itens assim.
+    - A descrição/EAN do XML só existe nas telas antigas do VF (`/notaFiscalCompra/inconformidades/valida`), que exigem a sessão do navegador (`/j_spring_security_check`), não o token da API. Não usei.
+    - Solução: na conferência, **Importar XML da NF-e** (arquivo do celular). O app lê `det/prod` (`cProd`, `cEAN`, `xProd`, `uCom`, `qCom`, `cEANTrib`…), confere a chave de acesso e completa descrição, EAN e referência do fornecedor pelo número do item (`nItem` = `sequencial`). Sem XML, o item aparece como "Item N não cadastrado • NCM …" e é conferido tocando nele.
+- **Movimentação de estoque**: as situações vistas foram PENDENTE_ENTREGA (36 nas últimas semanas), INCONSISTENTE (10), EFETIVADA (53), CANCELADA. Notas ainda não lançadas não têm `dataOperacao`; o estoque só entra quando a nota é efetivada no VF (`atualizaEstoque=true`). Ou seja: se a nota já está EFETIVADA, o ERP **já** deu entrada; o app avisa isso na tela da nota.
+- Existem `/v1/compra/conferencias` e `/v1/compra/controle-portarias` (conferência/portaria do próprio VF), mas são de escrita (POST) e ligadas ao fluxo fiscal. **Não foram usadas**: o pedido é que a conferência fique separada do lançamento. O app não faz nenhum POST/PUT/DELETE no VF neste módulo.
+
+### 10.2 Arquitetura
+```
+App (Recebimento) ──GET──> Varejo Fácil: notas, itens, códigos de barras
+      │  banco local recebimento_local.db (fotografia + quantidades pendentes)
+      └──http──> Servidor central /api/conferencias (SQLite, mesma base do inventário)
+```
+- App: `recebimento/` (modelos, `RegrasRecebimento` puras e testadas, `NotaRepository` só GET, `RecebimentoLocal`, `RecebimentoRepository` com envio em segundo plano, `RelatorioPdf`) e `ui/recebimento/` (lista/histórico, nota, conferência, resumo, relatório).
+- Servidor: `src/conferencia.mjs` + migração v2 em `src/db.mjs`.
+
+### 10.3 Banco do servidor (migração v2, automática)
+- `conferencias`: uma por nota do VF (`nota_id` UNIQUE), status ABERTA/FINALIZADA, `versao`, trava (usuário, celular, validade), quem iniciou/finalizou, reaberturas.
+- `conferencia_itens`: itens com previsto em unidades (embalagens × itens por embalagem), EANs, dados do XML e **total conferido** (atualizado na mesma transação do evento). Itens "fora da nota" têm sequencial ≥ 1000.
+- `conferencia_eventos`: cada quantidade confirmada, `uuid` **UNIQUE** (reenvio não soma de novo), tipo SOMA ou DEFINIR (correção do total), quem, celular, horário. **Imutável** (trigger impede UPDATE/DELETE).
+- `conferencia_eventos_recusados`: quantidades que chegaram com a conferência já finalizada (guardadas, não somadas).
+- `conferencia_finalizacoes`: fotografia **imutável** de cada finalização (resumo + itens), base do relatório e do histórico.
+- `conferencia_log`: início, continuação, transferência de trava, itens atualizados, XML importado, finalização, reabertura.
+
+### 10.4 Sincronização e concorrência
+- Toda quantidade é gravada **primeiro no celular** (SQLite, synchronous FULL) com um uuid, e enviada em lotes de 100 a cada 5 s enquanto houver pendências (e ao abrir o app). A tela mostra "guardada no celular" / "tudo salvo no servidor". O progresso sobrevive a fechar o app e à falta de rede; a tela abre com a última fotografia + o que ainda não foi enviado.
+- **Trava por nota**: quem inicia trava a nota (20 min, renovada a cada envio e a cada 2 min com a tela aberta; `TRAVA_CONFERENCIA_MINUTOS` no `.env`). Outra pessoa (ou a mesma em outro celular) recebe "Nota em conferência por …" e só entra se tocar em **Assumir** (fica no log). Se o celular de quem perdeu a trava estava sem rede, as quantidades dele **ainda são aceitas** (são contagens reais; ficam no log como "fora da trava"), então nada se perde.
+- Finalizar exige: nada pendente no celular, ser o dono da trava, a mesma `versao` que o usuário revisou (se chegou leitura nova, pede nova revisão) e, havendo divergência, `confirmarDivergencias=true` depois do aviso. Finalizada, não aceita mais quantidades. **Reabrir** só de forma explícita, com motivo, por administrador ou por quem finalizou; a finalização anterior continua no histórico.
+- A lista de notas consulta `/api/conferencias/situacao` e esconde as já conferidas (opção para mostrar).
+
+### 10.5 Regras da tela
+- Quantidade sempre confirmada pelo usuário (botão CONFIRMAR QUANTIDADE). Atalhos "Restante" e "+1 emb." só preenchem o campo.
+- Status: verde CONFERE, laranja PENDENTE (nada ou parte), vermelho EXCESSO/FORA DA NOTA. Na finalização e no relatório, pendente vira FALTA (vermelho).
+- Leitura: EAN com ou sem zero à esquerda, DUN-14 da caixa cadastrado no produto, código do produto, EAN/referência do XML. Código que não está na nota: o app identifica no VF e oferece "Registrar fora da nota".
+- Responsável: o usuário do VF (via servidor, que confere o token em `/v1/eumesmo`). O relatório lista também todos que participaram.
+- PDF (`PdfDocument`, A4): cabeçalho CDB SUPERMERCADO, dados da nota, faixa CONFERE/COM DIVERGÊNCIA, quadro de resumo (itens, conferem, pendentes, excesso, faltante, excedente, valores estimados), tabela colorida com divergências primeiro, observação e assinaturas. Compartilhado por FileProvider.
+
+### 10.6 Testes e resultados (12/12/2026)
+- Servidor `npm test`: **17 testes passando** (12 antigos + 5 novos): regras de status/resumo; fluxo completo (trava, soma 200+150+50, reenvio duplicado, correção, validações, fora da nota, XML com chave errada recusado, divergência, versão, finalização imutável, evento tardio recusado, reabertura com permissão, 2ª finalização, histórico, log); trava (assumir, expiração, eventos de quem perdeu a trava, itens atualizados sem perder o conferido); concorrência (10 celulares × 20 eventos enviados 2 vezes em paralelo = 200 exatos); migração de um banco 1.0.
+- Migração testada numa **cópia** de um backup real do banco (`dados/backups/...`): v1 → v2 sem perder as contagens.
+- App: `gradlew testReleaseUnitTest assembleRelease` compilou; **11 testes de unidade passando** (4 antigos + 7 do recebimento: busca FIQL, previsto em unidades, item não cadastrado, status/resumo, código lido → item, leitura do XML, formatação).
+- **Leitura real** (12/12/2026, só GET) + servidor local de teste: NF 2670494 (TT DISTRIBUIDOR, PENDENTE_ENTREGA, 28 itens, todos com EAN) e NF 69189526 (JANIO…, INCONSISTENTE, 17 itens, 8 não cadastrados): leitura em < 1 s, conferência iniciada, 28/17 quantidades gravadas, divergência detectada (falta 1 / excesso 1) e finalização confirmada.
+
+### 10.7 Pendências
+- Testar no celular (não deu para testar aqui sem um aparelho logado): telas, câmera lendo o DANFE, importação de XML pelo seletor de arquivos e o PDF compartilhado no WhatsApp.
+- Atualizar o servidor da loja (copiar `servidor/src` e reiniciar). Sem isso o app mostra "Servidor central indisponível" no recebimento.
+- Itens não cadastrados dependem do XML para descrição/EAN. Se quiser, dá para estudar ler isso das telas antigas do VF (exige a sessão do navegador, não o token da API).
+- O DUN-14 (código da caixa) só é reconhecido se estiver cadastrado no produto; a quantidade é sempre informada em unidades (o atalho "+1 emb." soma uma embalagem da nota).

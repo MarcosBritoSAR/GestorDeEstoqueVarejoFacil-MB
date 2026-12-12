@@ -231,4 +231,6 @@ class ServidorException(
     val celulares: List<CelularPendente> = emptyList(),
     /** Sem conexão com o servidor (Wi-Fi, servidor desligado...): pode tentar de novo. */
     val semConexao: Boolean = false,
+    /** Corpo JSON da resposta de erro (detalhes como trava e resumo da conferência). */
+    val corpo: String? = null,
 ) : Exception(message)

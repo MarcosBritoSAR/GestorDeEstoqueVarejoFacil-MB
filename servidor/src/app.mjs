@@ -7,8 +7,9 @@ import { ServicoInventario, ErroRegra } from './inventario.mjs';
 import { conferirIdentidade, ErroIdentidade } from './varejo.mjs';
 import { FORMATOS, FORMATO_PADRAO } from './coletor.mjs';
 import { fazerBackup, agendarBackups } from './backup.mjs';
+import { ServicoConferencia } from './conferencia.mjs';
 
-export const VERSAO = '1.0.0';
+export const VERSAO = '1.1.0';
 
 function enderecosLocais(porta) {
   const lista = [];
@@ -57,6 +58,7 @@ function enviarArquivo(res, exportacao) {
 export function criarAplicacao(config, log = console) {
   const db = abrirBanco(config.arquivoBanco);
   const servico = new ServicoInventario(db, config);
+  const conferencias = new ServicoConferencia(db, config);
 
   const rotas = [];
   const rota = (metodo, padrao, publica, fn) => {
@@ -113,6 +115,26 @@ export function criarAplicacao(config, log = console) {
   rota('POST', '/api/arquivos/:id/link', false, ({ sessao, p }) => servico.novoLink(sessao, p.id));
   rota('GET', '/api/arquivos/:id/download', false, ({ sessao, p, res }) => { servico.exigirAdmin(sessao); enviarArquivo(res, servico.exportacaoPorId(p.id)); return undefined; });
 
+  // ---------------------------------------------------------------- recebimento (conferência de notas)
+  // Nenhuma destas rotas fala com o Varejo Fácil: a conferência não movimenta estoque.
+  rota('GET', '/api/conferencias', false, ({ q }) => conferencias.listar({ busca: q.get('busca'), status: q.get('status'), start: q.get('start'), count: q.get('count') }));
+  rota('GET', '/api/conferencias/situacao', false, ({ q }) => conferencias.situacaoNotas(q.get('notas')));
+  rota('POST', '/api/conferencias', false, ({ sessao, corpo }) => conferencias.iniciar(sessao, corpo));
+  rota('GET', '/api/conferencias/:id', false, ({ sessao, p }) => conferencias.detalhe(p.id, sessao));
+  rota('POST', '/api/conferencias/:id/trava', false, ({ sessao, p, corpo }) => conferencias.renovarTrava(sessao, p.id, corpo));
+  rota('POST', '/api/conferencias/:id/liberar', false, ({ sessao, p }) => conferencias.liberar(sessao, p.id));
+  rota('POST', '/api/conferencias/:id/eventos', false, ({ sessao, p, corpo }) => conferencias.registrarEventos(sessao, p.id, corpo.eventos));
+  rota('POST', '/api/conferencias/:id/xml', false, ({ sessao, p, corpo }) => conferencias.informarXml(sessao, p.id, corpo));
+  rota('GET', '/api/conferencias/:id/itens/:seq', false, ({ p }) => conferencias.historicoItem(p.id, p.seq));
+  rota('POST', '/api/conferencias/:id/finalizar', false, ({ sessao, p, corpo }) => {
+    const r = conferencias.finalizar(sessao, p.id, corpo);
+    try { fazerBackup(db, config, 'conferencia'); } catch (e) { log.error?.(e.message); }
+    return r;
+  });
+  rota('GET', '/api/conferencias/:id/finalizacao', false, ({ p, q }) => conferencias.finalizacao(p.id, q.get('numero')));
+  rota('POST', '/api/conferencias/:id/reabrir', false, ({ sessao, p, corpo }) => conferencias.reabrir(sessao, p.id, corpo));
+  rota('GET', '/api/conferencias/:id/log', false, ({ p }) => conferencias.logDe(p.id));
+
   async function tratar(req, res) {
     const url = new URL(req.url, 'http://local');
     try {
@@ -123,12 +145,15 @@ export function criarAplicacao(config, log = console) {
       if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
         const ends = enderecosLocais(config.porta).map((e) => `<li><code>${e}</code></li>`).join('');
         const atual = servico.inventarioAtual(null).inventario;
+        const abertas = db.prepare("SELECT COUNT(*) n FROM conferencias WHERE status = 'ABERTA'").get().n;
+        const finalizadas = db.prepare("SELECT COUNT(*) n FROM conferencias WHERE status = 'FINALIZADA'").get().n;
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         res.end(`<!doctype html><meta charset="utf-8"><title>Gestão de Estoque - Servidor</title>
 <style>body{font-family:Segoe UI,Arial;margin:40px;max-width:760px}code{background:#eee;padding:2px 6px;border-radius:4px}</style>
-<h1>Gestão de Estoque – Varejo Fácil</h1><p>Servidor central do inventário <b>funcionando</b> (versão ${VERSAO}).</p>
+<h1>Gestão de Estoque – Varejo Fácil</h1><p>Servidor central (inventário e recebimento) <b>funcionando</b> (versão ${VERSAO}).</p>
 <p>Configure nos celulares (Configurações &gt; Servidor do inventário) um destes endereços:</p><ul>${ends || '<li>nenhuma rede encontrada</li>'}</ul>
-<p>Inventário aberto: <b>${atual ? `${atual.nome} (#${atual.id}) – ${atual.produtosContados} produtos, ${atual.unidadesContadas} unidades` : 'nenhum'}</b></p>`);
+<p>Inventário aberto: <b>${atual ? `${atual.nome} (#${atual.id}) – ${atual.produtosContados} produtos, ${atual.unidadesContadas} unidades` : 'nenhum'}</b></p>
+<p>Recebimento: <b>${abertas}</b> conferência(s) de nota em andamento, <b>${finalizadas}</b> finalizada(s).</p>`);
         return;
       }
       const r = rotas.find((x) => x.metodo === req.method && x.re.test(url.pathname));
@@ -161,6 +186,7 @@ export function criarAplicacao(config, log = console) {
   return {
     db,
     servico,
+    conferencias,
     servidor,
     enderecos: () => enderecosLocais(config.porta),
     ouvir: () => new Promise((resolve) => servidor.listen(config.porta, config.host, () => resolve(servidor.address()))),

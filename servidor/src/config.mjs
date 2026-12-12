@@ -47,6 +47,8 @@ export function carregarConfig(sobrescrever = {}) {
     backupMinutos: numero(env.BACKUP_MINUTOS, 10),
     backupsManter: numero(env.BACKUPS_MANTER, 200),
     sessaoHoras: numero(env.SESSAO_HORAS, 14),
+    // Recebimento: a trava de uma nota em conferência expira sozinha após N minutos sem uso.
+    travaConferenciaMinutos: numero(env.TRAVA_CONFERENCIA_MINUTOS, 20),
     // Só para testes automatizados: aceita "TESTE:<id>:<nome>" no lugar do token do Varejo Fácil.
     modoTeste: env.MODO_TESTE === '1',
   };
